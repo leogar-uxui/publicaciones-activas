@@ -28,7 +28,7 @@
 <script>
 const KEY = 'control_publicaciones_v1';
 const DOS_PALABRAS = ['land rover', 'alfa romeo', 'aston martin', 'rolls royce', 'mercedes benz', 'mercedes-benz'];
-let S = { units: [], view: 'inventario', q: '', marca: '' };
+let S = { units: [], view: 'inventario', q: '', marca: '', color: '' };
 
 /* ---------- datos (solo en este navegador) ---------- */
 function load() { try { S.units = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { S.units = []; } }
@@ -63,18 +63,20 @@ function toIso(v) { // acepta número de Excel, dd/mm/aaaa o aaaa-mm-dd
 
 /* ---------- vistas ---------- */
 const activas = () => S.units.filter(u => !u.del);
-function buscar(list) {
+function buscar(list, sinColor) {
   const q = S.q.trim().toLowerCase();
-  return q ? list.filter(u => u.auto.toLowerCase().includes(q)) : list;
+  if (q) list = list.filter(u => u.auto.toLowerCase().includes(q));
+  if (S.color && !sinColor) list = list.filter(u => color(dias(u.fecha)) === S.color);
+  return list;
 }
 const porNombre = (a, b) => a.auto.localeCompare(b.auto, 'es');
 
 function fila(u) {
   const d = dias(u.fecha), c = color(d);
-  const txt = d == null ? 'Sin fecha' : d + (d > 15 ? ' · vencida' : '');
+  const rest = d == null ? 'Sin fecha' : Math.max(0, 15 - d) + (d > 15 ? ' · vencida' : '');
   return `<tr class="${c}"><td>${esc(u.auto)}</td><td class="n">${money(u.precio)}</td>
     <td><input type="date" value="${u.fecha || ''}" data-f="${u.id}"></td>
-    <td><span class="b ${c}">${txt}</span></td><td class="n">${d == null ? '' : Math.max(0, 15 - d)}</td>
+    <td class="dp">${d == null ? '' : d}</td><td class="n"><span class="b ${c}">${rest}</span></td>
     <td class="act"><button data-hoy="${u.id}" title="Poner la fecha de hoy (día 1)">Renovar hoy</button><button class="x" data-del="${u.id}">Eliminar</button></td></tr>`;
 }
 function tabla(list, fn) {
@@ -108,7 +110,7 @@ function filaPapelera(u) {
     <td class="act" colspan="3"><button data-rest="${u.id}">Restaurar</button><button class="x" data-purge="${u.id}">Borrar definitivo</button></td></tr>`;
 }
 function vPapelera() {
-  const l = buscar(S.units.filter(u => u.del)).sort(porNombre);
+  const l = buscar(S.units.filter(u => u.del), true).sort(porNombre);
   const cab = '<p class="nota">Aquí permanecen las unidades eliminadas hasta que las restaures o las borres definitivamente. <button class="x" data-vaciar>Vaciar papelera</button></p>';
   if (!l.length) return cab + '<div class="vacio">La papelera está vacía.</div>';
   return cab + `<div class="wrap"><table><thead><tr><th>Auto</th><th style="text-align:right">Precio</th><th>Fecha de subida</th><th colspan="3"></th></tr></thead><tbody>${l.map(filaPapelera).join('')}</tbody></table></div>`;
@@ -118,8 +120,11 @@ function render() {
   const act = activas(), cuenta = { v: 0, a: 0, r: 0, s: 0 };
   act.forEach(u => cuenta[color(dias(u.fecha))]++);
   const nPap = S.units.length - act.length;
-  document.getElementById('stats').innerHTML =
-    `<span class="chip v">Verde (1-5 días): ${cuenta.v}</span><span class="chip a">Amarillo (6-9): ${cuenta.a}</span><span class="chip r">Rojo (10+): ${cuenta.r}</span><span class="chip s">Sin fecha: ${cuenta.s}</span>`;
+  const st = document.getElementById('stats');
+  st.classList.toggle('filtrando', !!S.color);
+  if (!render.ini) { render.ini = 1; st.classList.add('ini'); }
+  const chip = (c, t, n) => `<button class="chip ${c}${S.color === c ? ' on' : ''}" data-c="${c}" title="Filtrar por este color (pulsa otra vez para quitar)">${t}: ${n}</button>`;
+  st.innerHTML = chip('v', 'Verde (1-5 días)', cuenta.v) + chip('a', 'Amarillo (6-9)', cuenta.a) + chip('r', 'Rojo (10+)', cuenta.r) + chip('s', 'Sin fecha', cuenta.s);
   const tabs = [['inventario', 'Inventario (' + act.length + ')'], ['marcas', 'Por marca'], ['urgentes', 'Urgentes (' + cuenta.r + ')'], ['papelera', 'Papelera (' + nPap + ')']];
   document.getElementById('nav').innerHTML = tabs.map(([v, t]) => `<button data-v="${v}" class="${S.view === v ? 'on' : ''}">${t}</button>`).join('');
   const app = document.getElementById('app');
@@ -133,6 +138,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   const d = t.dataset;
   if (d.v) { S.view = d.v; }
+  else if (d.c) { S.color = S.color === d.c ? '' : d.c; }
   else if (d.hoy) { buscarU(d.hoy).fecha = hoy(); save(); toast('Fecha actualizada a hoy'); }
   else if (d.del) { const u = buscarU(d.del); u.del = true; save(); toast('Enviada a la papelera'); }
   else if (d.rest) { delete buscarU(d.rest).del; save(); toast('Unidad restaurada'); }
