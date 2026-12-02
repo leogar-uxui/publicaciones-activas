@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control de publicaciones</title>
+<!-- Lector/escritor de Excel. Para usar sin internet, descarga xlsx.full.min.js, guárdalo junto a este archivo y cambia el src por "xlsx.full.min.js" -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>Control de publicaciones</h1>
+  <div class="tools">
+    <input id="q" type="search" placeholder="Buscar auto, marca o año...">
+    <button id="btnImp">Importar Excel</button>
+    <button id="btnExp" class="p">Exportar Excel</button>
+    <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
+  </div>
+</header>
+<nav id="nav"></nav>
+<main>
+  <div id="stats"></div>
+  <div id="app"></div>
+</main>
+<div id="toast"></div>
+
+<script>
+const KEY = 'control_publicaciones_v1';
+const DOS_PALABRAS = ['land rover', 'alfa romeo', 'aston martin', 'rolls royce', 'mercedes benz', 'mercedes-benz'];
+let S = { units: [], view: 'inventario', q: '', marca: '' };
+
+/* ---------- datos (solo en este navegador) ---------- */
+function load() { try { S.units = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { S.units = []; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S.units)); } catch (e) { toast('No se pudo guardar en este navegador'); } }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const money = n => (n === '' || n == null) ? '' : '$' + Number(n).toLocaleString('es-MX');
+function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3200); }
+
+/* ---------- fechas y semáforo ---------- */
+const pad = n => String(n).padStart(2, '0');
+const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const hoy = () => iso(new Date());
+function dias(f) { // el día de subida cuenta como día 1
+  if (!f) return null;
+  const [y, m, d] = f.split('-').map(Number), n = new Date();
+  return Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(y, m - 1, d)) / 864e5) + 1;
+}
+const color = d => d == null ? 's' : d <= 5 ? 'v' : d <= 9 ? 'a' : 'r'; // verde 1-5, amarillo 6-9, rojo 10+
+function marca(auto) {
+  const a = auto.trim(), l = a.toLowerCase();
+  const dos = DOS_PALABRAS.find(m => l.startsWith(m));
+  return dos ? a.slice(0, dos.length) : a.split(/\s+/)[0];
+}
+function toIso(v) { // acepta número de Excel, dd/mm/aaaa o aaaa-mm-dd
+  if (typeof v === 'number') { const d = new Date(Math.round((v - 25569) * 864e5)); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  const s = String(v || '').trim(); let m;
+  if ((m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/))) return m[3] + '-' + pad(m[2]) + '-' + pad(m[1]);
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[1] + '-' + m[2] + '-' + m[3];
+  return '';
+}
+
+/* ---------- vistas ---------- */
+const activas = () => S.units.filter(u => !u.del);
+function buscar(list) {
+  const q = S.q.trim().toLowerCase();
+  return q ? list.filter(u => u.auto.toLowerCase().includes(q)) : list;
+}
+const porNombre = (a, b) => a.auto.localeCompare(b.auto, 'es');
+
+function fila(u) {
+  const d = dias(u.fecha), c = color(d);
+  const txt = d == null ? 'Sin fecha' : d + (d > 15 ? ' · vencida' : '');
+  return `<tr class="${c}"><td>${esc(u.auto)}</td><td class="n">${money(u.precio)}</td>
+    <td><input type="date" value="${u.fecha || ''}" data-f="${u.id}"></td>
+    <td><span class="b ${c}">${txt}</span></td><td class="n">${d == null ? '' : Math.max(0, 15 - d)}</td>
+    <td class="act"><button data-hoy="${u.id}" title="Poner la fecha de hoy (día 1)">Renovar hoy</button><button class="x" data-del="${u.id}">Eliminar</button></td></tr>`;
+}
+function tabla(list, fn) {
+  if (!list.length) return '<div class="vacio">No hay unidades para mostrar.</div>';
+  return `<div class="wrap"><table><thead><tr><th>Auto</th><th style="text-align:right">Precio</th><th>Fecha de subida</th><th>Días publicado</th><th style="text-align:right">Días restantes</th><th></th></tr></thead><tbody>${list.map(fn || fila).join('')}</tbody></table></div>`;
+}
+
+function vInventario() {
+  return `<div class="add"><input type="text" id="nAuto" placeholder="Marca modelo año (ej. Audi A3 2022)"><input type="number" id="nPrecio" placeholder="Precio" min="0"><input type="date" id="nFecha" value="${hoy()}"><button class="p" data-add>Agregar unidad</button></div>`
+    + tabla(buscar(activas()).sort(porNombre));
+}
+function vMarcas() {
+  const todas = buscar(activas()), marcas = [...new Set(activas().map(u => marca(u.auto)))].sort((a, b) => a.localeCompare(b, 'es'));
+  if (S.marca && !marcas.includes(S.marca)) S.marca = '';
+  let h = `<p class="nota"><select id="selMarca"><option value="">Todas las marcas</option>${marcas.map(m => `<option ${m === S.marca ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></p>`;
+  (S.marca ? [S.marca] : marcas).forEach(m => {
+    const l = todas.filter(u => marca(u.auto) === m).sort(porNombre);
+    if (!l.length) return;
+    const rojos = l.filter(u => color(dias(u.fecha)) === 'r').length;
+    h += `<h3>${esc(m)} (${l.length}${rojos ? ' · ' + rojos + ' en rojo' : ''})</h3>` + tabla(l);
+  });
+  return h;
+}
+function vUrgentes() {
+  const l = buscar(activas()).filter(u => { const d = dias(u.fecha); return d != null && d >= 10; })
+    .sort((a, b) => dias(b.fecha) - dias(a.fecha));
+  return '<p class="nota">Unidades con 10 días o más publicadas (el límite es 15). Las más antiguas aparecen primero.</p>' + tabla(l);
+}
+function filaPapelera(u) {
+  return `<tr><td>${esc(u.auto)}</td><td class="n">${money(u.precio)}</td><td>${u.fecha ? u.fecha.split('-').reverse().join('/') : ''}</td>
+    <td class="act" colspan="3"><button data-rest="${u.id}">Restaurar</button><button class="x" data-purge="${u.id}">Borrar definitivo</button></td></tr>`;
+}
+function vPapelera() {
+  const l = buscar(S.units.filter(u => u.del)).sort(porNombre);
+  const cab = '<p class="nota">Aquí permanecen las unidades eliminadas hasta que las restaures o las borres definitivamente. <button class="x" data-vaciar>Vaciar papelera</button></p>';
+  if (!l.length) return cab + '<div class="vacio">La papelera está vacía.</div>';
+  return cab + `<div class="wrap"><table><thead><tr><th>Auto</th><th style="text-align:right">Precio</th><th>Fecha de subida</th><th colspan="3"></th></tr></thead><tbody>${l.map(filaPapelera).join('')}</tbody></table></div>`;
+}
+
+function render() {
+  const act = activas(), cuenta = { v: 0, a: 0, r: 0, s: 0 };
+  act.forEach(u => cuenta[color(dias(u.fecha))]++);
+  const nPap = S.units.length - act.length;
+  document.getElementById('stats').innerHTML =
+    `<span class="chip v">Verde (1-5 días): ${cuenta.v}</span><span class="chip a">Amarillo (6-9): ${cuenta.a}</span><span class="chip r">Rojo (10+): ${cuenta.r}</span><span class="chip s">Sin fecha: ${cuenta.s}</span>`;
+  const tabs = [['inventario', 'Inventario (' + act.length + ')'], ['marcas', 'Por marca'], ['urgentes', 'Urgentes (' + cuenta.r + ')'], ['papelera', 'Papelera (' + nPap + ')']];
+  document.getElementById('nav').innerHTML = tabs.map(([v, t]) => `<button data-v="${v}" class="${S.view === v ? 'on' : ''}">${t}</button>`).join('');
+  const app = document.getElementById('app');
+  app.innerHTML = { inventario: vInventario, marcas: vMarcas, urgentes: vUrgentes, papelera: vPapelera }[S.view]();
+  if (render.v !== S.view) { render.v = S.view; app.classList.remove('in'); void app.offsetWidth; app.classList.add('in'); }
+}
+
+/* ---------- acciones ---------- */
+const buscarU = id => S.units.find(u => u.id === id);
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  const d = t.dataset;
+  if (d.v) { S.view = d.v; }
+  else if (d.hoy) { buscarU(d.hoy).fecha = hoy(); save(); toast('Fecha actualizada a hoy'); }
+  else if (d.del) { const u = buscarU(d.del); u.del = true; save(); toast('Enviada a la papelera'); }
+  else if (d.rest) { delete buscarU(d.rest).del; save(); toast('Unidad restaurada'); }
+  else if (d.purge) { if (!confirm('¿Borrar esta unidad de forma definitiva?')) return; S.units = S.units.filter(u => u.id !== d.purge); save(); }
+  else if (t.hasAttribute('data-vaciar')) { if (!confirm('¿Borrar definitivamente todo lo que hay en la papelera?')) return; S.units = S.units.filter(u => !u.del); save(); }
+  else if (t.hasAttribute('data-add')) {
+    const auto = document.getElementById('nAuto').value.trim();
+    if (!auto) { toast('Escribe el nombre del auto'); return; }
+    const p = document.getElementById('nPrecio').value;
+    S.units.push({ id: uid(), auto, precio: p === '' ? '' : Number(p), fecha: document.getElementById('nFecha').value });
+    save(); toast('Unidad agregada');
+  } else return;
+  render();
+});
+document.addEventListener('change', e => {
+  if (e.target.dataset.f) { buscarU(e.target.dataset.f).fecha = e.target.value; save(); render(); }
+  else if (e.target.id === 'selMarca') { S.marca = e.target.value; render(); }
+});
+document.getElementById('q').addEventListener('input', e => { S.q = e.target.value; render(); });
+
+/* ---------- Excel ---------- */
+document.getElementById('btnImp').onclick = () => document.getElementById('file').click();
+document.getElementById('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (typeof XLSX === 'undefined') { toast('No se cargó el lector de Excel (revisa tu internet)'); return; }
+  const r = new FileReader();
+  r.onload = ev => {
+    try {
+      const wb = XLSX.read(ev.target.result, { type: 'array' });
+      const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+      let nuevas = 0, act = 0;
+      filas.slice(1).forEach(r => { // col A = auto, B = precio, C = fecha de subida
+        const auto = String(r[0] || '').trim(); if (!auto) return;
+        const precio = typeof r[1] === 'number' ? r[1] : (parseFloat(String(r[1]).replace(/[^0-9.]/g, '')) || '');
+        const fecha = toIso(r[2]);
+        const ex = S.units.find(u => u.auto.toLowerCase() === auto.toLowerCase());
+        if (ex) { if (precio !== '') ex.precio = precio; if (fecha) ex.fecha = fecha; act++; }
+        else { S.units.push({ id: uid(), auto, precio, fecha }); nuevas++; }
+      });
+      save(); render(); toast(nuevas + ' nuevas, ' + act + ' actualizadas');
+    } catch (err) { toast('No se pudo leer el archivo'); }
+    e.target.value = '';
+  };
+  r.readAsArrayBuffer(f);
+};
+document.getElementById('btnExp').onclick = () => {
+  if (typeof XLSX === 'undefined') { toast('No se cargó el escritor de Excel (revisa tu internet)'); return; }
+  const datos = [['Auto (marca / modelo / año)', 'Precio (MXN)', 'Fecha de subida', 'Días publicado', 'Días restantes (máx. 15)', 'Estatus']];
+  activas().sort(porNombre).forEach(u => {
+    const d = dias(u.fecha);
+    const est = d == null ? '' : d > 15 ? 'VENCIDA - renovar/bajar' : d === 15 ? 'ÚLTIMO DÍA' : d >= 10 ? 'Renovar pronto' : d >= 6 ? 'Atención' : 'En tiempo';
+    datos.push([u.auto, u.precio, u.fecha ? u.fecha.split('-').reverse().join('/') : '', d == null ? '' : d, d == null ? '' : Math.max(0, 15 - d), est]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(datos); ws['!cols'] = [{ wch: 38 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 22 }, { wch: 24 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Publicaciones');
+  XLSX.writeFile(wb, 'Listado_Publicados.xlsx');
+};
+
+load(); render();
+</script>
+</body>
+</html>
