@@ -76,12 +76,12 @@ function fila(u) {
   const rest = d == null ? 'Sin fecha' : Math.max(0, 15 - d) + (d > 15 ? ' · vencida' : '');
   return `<tr class="${c}"><td>${esc(u.auto)}</td><td class="n">${money(u.precio)}</td>
     <td><input type="date" value="${u.fecha || ''}" data-f="${u.id}"></td>
-    <td class="dp">${d == null ? '' : d}</td><td class="n"><span class="b ${c}">${rest}</span></td>
+    <td class="dp c">${d == null ? '' : d}</td><td class="c"><span class="b ${c}">${rest}</span></td>
     <td class="act"><button data-hoy="${u.id}" title="Poner la fecha de hoy (día 1)">Renovar hoy</button><button class="x" data-del="${u.id}">Eliminar</button></td></tr>`;
 }
 function tabla(list, fn) {
   if (!list.length) return '<div class="vacio">No hay unidades para mostrar.</div>';
-  return `<div class="wrap"><table><thead><tr><th>Auto</th><th style="text-align:right">Precio</th><th>Fecha de subida</th><th>Días publicado</th><th style="text-align:right">Días restantes</th><th></th></tr></thead><tbody>${list.map(fn || fila).join('')}</tbody></table></div>`;
+  return `<div class="wrap"><table><thead><tr><th>Auto</th><th style="text-align:right">Precio</th><th>Fecha de subida</th><th class="c">Días publicado</th><th class="c">Días restantes</th><th></th></tr></thead><tbody>${list.map(fn || fila).join('')}</tbody></table></div>`;
 }
 
 function vInventario() {
