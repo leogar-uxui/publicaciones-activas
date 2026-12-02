@@ -116,6 +116,7 @@ tbody tr:nth-child(7){animation-delay:.2s}tbody tr:nth-child(8){animation-delay:
 tbody tr:hover{background:var(--azul-claro)}
 td.n{text-align:right;white-space:nowrap}
 td.dp{font-weight:bold;font-size:15px}
+.c{text-align:center}
 td.act{white-space:nowrap;text-align:right}
 td.act button{padding:6px 10px;font-size:13px;margin-left:4px}
 td input[type=date]{padding:6px 8px;font-size:13px}
